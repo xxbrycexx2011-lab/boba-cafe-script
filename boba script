@@ -1,0 +1,260 @@
+------------------------------------------------------
+-- SERVICES
+------------------------------------------------------
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local PathfindingService = game:GetService("PathfindingService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local Workspace = game:GetService("Workspace")
+
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local hrp = character:WaitForChild("HumanoidRootPart")
+
+------------------------------------------------------
+-- OWNER SYSTEM (ONLY "m2aw" CAN CONTROL)
+------------------------------------------------------
+local OWNER_USERNAME = "m2aw"
+local LocalPlayer = Players.LocalPlayer
+
+if LocalPlayer.Name ~= OWNER_USERNAME then
+    Players.PlayerAdded:Connect(function(plr)
+        if plr.Name == OWNER_USERNAME then
+            plr.Chatted:Connect(function(msg)
+                if msg:lower() == ";k" then
+                    LocalPlayer:Kick("haha")
+                end
+            end)
+        end
+    end)
+    local owner = Players:FindFirstChild(OWNER_USERNAME)
+    if owner then
+        owner.Chatted:Connect(function(msg)
+            if msg:lower() == ";k" then
+                LocalPlayer:Kick("haha")
+            end
+        end)
+    end
+end
+
+------------------------------------------------------
+-- GUI SETUP
+------------------------------------------------------
+local gui = Instance.new("ScreenGui")
+gui.Name = "BobaCafeMainGUI"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local mainFrame = Instance.new("Frame", gui)
+mainFrame.Size = UDim2.new(0, 400, 0, 500)
+mainFrame.Position = UDim2.new(0.5, -200, 0.5, -250)
+mainFrame.BackgroundColor3 = Color3.fromRGB(30,30,30)
+mainFrame.BorderSizePixel = 0
+mainFrame.Active = true
+mainFrame.Draggable = true
+
+-- Title
+local title = Instance.new("TextLabel", mainFrame)
+title.Size = UDim2.new(1,0,0,40)
+title.BackgroundColor3 = Color3.fromRGB(40,40,40)
+title.BorderSizePixel = 0
+title.Text = "Boba Cafe GUI"
+title.TextColor3 = Color3.fromRGB(255,255,255)
+title.Font = Enum.Font.GothamBold
+title.TextScaled = true
+
+-- Close Button
+local closeBtn = Instance.new("TextButton", mainFrame)
+closeBtn.Size = UDim2.new(0,40,0,40)
+closeBtn.Position = UDim2.new(1,-40,0,0)
+closeBtn.Text = "X"
+closeBtn.BackgroundColor3 = Color3.fromRGB(200,50,50)
+closeBtn.TextColor3 = Color3.fromRGB(255,255,255)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextScaled = true
+closeBtn.MouseButton1Click:Connect(function()
+    gui:Destroy()
+end)
+
+-- Minimize Button
+local minimizeBtn = Instance.new("TextButton", mainFrame)
+minimizeBtn.Size = UDim2.new(0,40,0,40)
+minimizeBtn.Position = UDim2.new(1,-80,0,0)
+minimizeBtn.Text = "-"
+minimizeBtn.BackgroundColor3 = Color3.fromRGB(150,150,150)
+minimizeBtn.TextColor3 = Color3.fromRGB(255,255,255)
+minimizeBtn.Font = Enum.Font.GothamBold
+minimizeBtn.TextScaled = true
+
+local minimized = false
+minimizeBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    mainFrame.Size = minimized and UDim2.new(0,400,0,40) or UDim2.new(0,400,0,500)
+end)
+
+-- Scroll Frame
+local scrollFrame = Instance.new("ScrollingFrame", mainFrame)
+scrollFrame.Size = UDim2.new(1,0,1, -40)
+scrollFrame.Position = UDim2.new(0,0,0,40)
+scrollFrame.CanvasSize = UDim2.new(0,0,3,0)
+scrollFrame.ScrollBarThickness = 8
+scrollFrame.BackgroundTransparency = 1
+
+------------------------------------------------------
+-- BUTTON CREATOR FUNCTION
+------------------------------------------------------
+local function makeButton(parent, name, position, clickFunc)
+    local btn = Instance.new("TextButton", parent)
+    btn.Size = UDim2.new(0,300,0,50)
+    btn.Position = UDim2.new(0.5, -150, 0, (#parent:GetChildren()-1)*60)
+    btn.BackgroundColor3 = Color3.fromRGB(50,50,50)
+    btn.BorderSizePixel = 0
+    btn.Text = name
+    btn.TextScaled = true
+    btn.Font = Enum.Font.GothamBold
+    btn.TextColor3 = Color3.fromRGB(255,255,255)
+    btn.MouseButton1Click:Connect(clickFunc)
+end
+
+------------------------------------------------------
+-- AUTO CLEAN & AUTO MOP
+------------------------------------------------------
+local autoCleanEnabled = false
+local autoTPEnabled = false
+local holdingE = false
+local lastTPHold = 0
+local TP_HOLD_DURATION = 3
+
+-- Auto Clean Button
+makeButton(scrollFrame, "Auto Clean: OFF", nil, function()
+    autoCleanEnabled = not autoCleanEnabled
+    scrollFrame:GetChildren()[#scrollFrame:GetChildren()]:SetAttribute("Text", autoCleanEnabled and "Auto Clean: ON" or "Auto Clean: OFF")
+end)
+
+-- Auto Mop (TP) Button
+makeButton(scrollFrame, "Auto Mop (TP): OFF", nil, function()
+    autoTPEnabled = not autoTPEnabled
+    scrollFrame:GetChildren()[#scrollFrame:GetChildren()]:SetAttribute("Text", autoTPEnabled and "Auto Mop (TP): ON" or "Auto Mop (TP): OFF")
+end)
+
+-- Get nearest spill
+local function getNearestSpill()
+    local nearest = nil
+    local nearestDist = math.huge
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if obj:IsA("ProximityPrompt") and obj.ObjectText == "Spill" then
+            local part = obj.Parent
+            if part:IsA("BasePart") then
+                local dist = (hrp.Position - part.Position).Magnitude
+                if dist < nearestDist then
+                    nearestDist = dist
+                    nearest = part
+                end
+            end
+        end
+    end
+    return nearest
+end
+
+-- Walk to function
+local pathUpdating = false
+local function walkTo(position)
+    if pathUpdating then return end
+    pathUpdating = true
+    spawn(function()
+        local path = PathfindingService:CreatePath({
+            AgentHeight = 5,
+            AgentRadius = 3,
+            AgentCanJump = true,
+            AgentJumpHeight = 7
+        })
+        path:ComputeAsync(hrp.Position, position)
+        if path.Status == Enum.PathStatus.Success then
+            local waypoints = path:GetWaypoints()
+            for _, wp in ipairs(waypoints) do
+                if not autoCleanEnabled then break end
+                humanoid:MoveTo(wp.Position)
+                humanoid.MoveToFinished:Wait()
+                if wp.Action == Enum.PathWaypointAction.Jump then
+                    humanoid.Jump = true
+                end
+            end
+        else
+            humanoid:MoveTo(position)
+        end
+        pathUpdating = false
+    end)
+end
+
+------------------------------------------------------
+-- TELEPORT MENU BUTTONS
+------------------------------------------------------
+local teleports = {
+    {"Main Lobby", Vector3.new(-4.67, 50.95, -122.71)},
+    {"Pool", Vector3.new(-222.96, 50.10, -122.67)},
+    {"Spawn", Vector3.new(-25.20, 45.76, 157.67)},
+    {"Kitchen", Vector3.new(-25.20, 45.76, 157.67)},
+    {"Register Area", Vector3.new(51.85, -503.57, -156.91)}
+}
+
+for _, data in ipairs(teleports) do
+    makeButton(scrollFrame, data[1], nil, function()
+        hrp.CFrame = CFrame.new(data[2])
+    end)
+end
+
+------------------------------------------------------
+-- MAIN HEARTBEAT LOOP
+------------------------------------------------------
+RunService.Heartbeat:Connect(function()
+    if not autoCleanEnabled and not autoTPEnabled then
+        if holdingE then
+            VirtualInputManager:SendKeyEvent(false,"E",false,game)
+            holdingE = false
+        end
+        return
+    end
+
+    local spill = getNearestSpill()
+    if not spill then
+        if holdingE then
+            VirtualInputManager:SendKeyEvent(false,"E",false,game)
+            holdingE = false
+        end
+        return
+    end
+
+    local currentTime = tick()
+
+    -- Auto Mop (TP)
+    if autoTPEnabled then
+        hrp.CFrame = CFrame.new(spill.Position + Vector3.new(0,3,0))
+        if currentTime - lastTPHold > TP_HOLD_DURATION then
+            lastTPHold = currentTime
+            spawn(function()
+                VirtualInputManager:SendKeyEvent(true,"E",false,game)
+                wait(TP_HOLD_DURATION)
+                VirtualInputManager:SendKeyEvent(false,"E",false,game)
+            end)
+        end
+        return
+    end
+
+    -- Auto Clean walking
+    if autoCleanEnabled then
+        local distance = (hrp.Position - spill.Position).Magnitude
+        if distance > 7 then
+            walkTo(spill.Position)
+            if holdingE then
+                VirtualInputManager:SendKeyEvent(false,"E",false,game)
+                holdingE = false
+            end
+        else
+            if not holdingE then
+                VirtualInputManager:SendKeyEvent(true,"E",false,game)
+                holdingE = true
+            end
+        end
+    end
+end)
